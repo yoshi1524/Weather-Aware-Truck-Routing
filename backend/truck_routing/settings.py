@@ -15,6 +15,12 @@ ALLOWED_HOSTS = [
     for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
     if h.strip()
 ]
+for _platform_host_env in ("RENDER_EXTERNAL_HOSTNAME", "RAILWAY_PUBLIC_DOMAIN", "FLY_APP_NAME"):
+    _host_val = os.environ.get(_platform_host_env, "").strip()
+    if _host_val:
+        ALLOWED_HOSTS.append(
+            f"{_host_val}.fly.dev" if _platform_host_env == "FLY_APP_NAME" else _host_val
+        )
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
