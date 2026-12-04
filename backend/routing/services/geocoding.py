@@ -7,9 +7,11 @@ from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 
+ARCGIS_URL = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
+OPEN_METEO_GEO_URL = "https://geocoding-api.open-meteo.com/v1/search"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 PHOTON_URL = "https://photon.komoot.io/api/"
-USER_AGENT = "WeatherAwareTruckRouting/1.0 (dispatch-routing-app)"
+USER_AGENT = "WeatherAwareTruckRouting/1.0"
 
 
 class GeocodingError(Exception):
@@ -66,6 +68,66 @@ def _format_photon_label(props: dict) -> str:
     if country and country not in ("US", "United States"):
         parts.append(str(country))
     return ", ".join(parts) or "Unknown location"
+
+
+def _search_arcgis(query: str, limit: int) -> list[dict]:
+    resp = requests.get(
+        ARCGIS_URL,
+        params={
+            "SingleLine": query,
+            "f": "json",
+            "maxLocations": limit,
+            "outFields": "Match_addr,LongLabel,ShortLabel",
+        },
+        headers={"User-Agent": USER_AGENT},
+        timeout=8,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    results: list[dict] = []
+    for cand in data.get("candidates", []):
+        loc = cand.get("location") or {}
+        if "x" not in loc or "y" not in loc:
+            continue
+        attrs = cand.get("attributes") or {}
+        label = cand.get("address") or attrs.get("Match_addr") or attrs.get("ShortLabel") or query
+        full_name = attrs.get("LongLabel") or attrs.get("Match_addr") or label
+        results.append(
+            {
+                "label": str(label),
+                "full_name": str(full_name),
+                "lat": float(loc["y"]),
+                "lon": float(loc["x"]),
+            }
+        )
+    return results
+
+
+def _search_open_meteo(query: str, limit: int) -> list[dict]:
+    city_part = query.split(",")[0].strip()
+    if len(city_part) < 2:
+        return []
+    resp = requests.get(
+        OPEN_METEO_GEO_URL,
+        params={"name": city_part, "count": limit, "language": "en", "format": "json"},
+        headers={"User-Agent": USER_AGENT},
+        timeout=8,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    results: list[dict] = []
+    for item in data.get("results", []):
+        parts = [item.get("name"), item.get("admin1"), item.get("country_code")]
+        label = ", ".join(str(p) for p in parts if p)
+        results.append(
+            {
+                "label": label,
+                "full_name": label,
+                "lat": float(item["latitude"]),
+                "lon": float(item["longitude"]),
+            }
+        )
+    return results
 
 
 def _search_nominatim(query: str, limit: int) -> list[dict]:
@@ -131,19 +193,26 @@ def search_places(query: str, limit: int = 5) -> list[dict]:
     if cached is not None:
         return cached
 
-    results: list[dict] = []
-    try:
-        results = _search_nominatim(cleaned, limit)
-    except Exception as exc:
-        logger.warning("Nominatim lookup failed for %r: %s", cleaned, exc)
+    providers = (
+        ("ArcGIS", _search_arcgis),
+        ("Nominatim", _search_nominatim),
+        ("Photon", _search_photon),
+        ("Open-Meteo", _search_open_meteo),
+    )
 
-    if not results:
+    results: list[dict] = []
+    any_succeeded = False
+    for name, fn in providers:
         try:
-            results = _search_photon(cleaned, limit)
+            results = fn(cleaned, limit)
+            any_succeeded = True
+            if results:
+                break
         except Exception as exc:
-            logger.warning("Photon lookup failed for %r: %s", cleaned, exc)
-            if not results:
-                raise GeocodingError(f"Unable to geocode {cleaned!r}: geocoding services unavailable.") from exc
+            logger.warning("%s geocoding failed for %r: %s", name, cleaned, exc)
+
+    if not any_succeeded:
+        raise GeocodingError(f"Unable to geocode {cleaned!r}: geocoding services unavailable.")
 
     cache.set(cache_key, results, timeout=60 * 30)
     return results
