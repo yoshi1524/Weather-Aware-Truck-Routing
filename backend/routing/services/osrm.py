@@ -197,7 +197,7 @@ def _is_distinct_route(candidate: RoutedPath, existing: list[RoutedPath]) -> boo
         interpolate_at_mile(candidate.profile, candidate.distance_miles * f)[:2]
         for f in sample_fracs
     ]
-    min_corridor_sep = max(6.0, min(45.0, candidate.distance_miles * 0.04))
+    min_corridor_sep = min(45.0, max(0.08, candidate.distance_miles * 0.04))
     for other in existing:
         other_pts = [
             interpolate_at_mile(other.profile, other.distance_miles * f)[:2]
@@ -331,11 +331,11 @@ def fetch_three_routes(
 
         # Fallback: if corridor is geographically constrained, accept distinct secondary variants
         if len(accepted) < 3:
-            seen_distances = {round(r.distance_miles, 1) for r in accepted}
+            seen_distances = {round(r.distance_miles, 2) for r in accepted}
             for cand in extra_candidates:
-                if round(cand.distance_miles, 1) in seen_distances:
+                if round(cand.distance_miles, 2) in seen_distances:
                     continue
-                seen_distances.add(round(cand.distance_miles, 1))
+                seen_distances.add(round(cand.distance_miles, 2))
                 cand.route_index = len(accepted)
                 cand.label = f"Route {len(accepted) + 1}"
                 accepted.append(cand)

@@ -1,14 +1,24 @@
-import { AlertTriangle, CheckCircle2, Clock, Route as RouteIcon } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Navigation, Route as RouteIcon, Square } from "lucide-react";
 import type { RouteOption } from "../types";
 import { RISK_BG_COLORS, RISK_TEXT_COLORS, formatDuration, formatEta } from "../utils/formatting";
 
 interface RouteListProps {
   routes: RouteOption[];
   selectedRouteIndex: number;
+  navigating: boolean;
   onSelectRoute: (idx: number) => void;
+  onStartNavigation: (idx: number) => void;
+  onStopNavigation: () => void;
 }
 
-export function RouteList({ routes, selectedRouteIndex, onSelectRoute }: RouteListProps) {
+export function RouteList({
+  routes,
+  selectedRouteIndex,
+  navigating,
+  onSelectRoute,
+  onStartNavigation,
+  onStopNavigation,
+}: RouteListProps) {
   const ordered = [...routes].sort((a, b) => a.rank - b.rank);
 
   return (
@@ -20,15 +30,23 @@ export function RouteList({ routes, selectedRouteIndex, onSelectRoute }: RouteLi
 
       {ordered.map((route) => {
         const isSelected = route.route_index === selectedRouteIndex;
+        const isDrivingThis = isSelected && navigating;
         const { summary } = route;
         return (
-          <button
+          <div
             key={route.route_index}
-            type="button"
+            role="button"
+            tabIndex={0}
             className={`route-card ${isSelected ? "selected" : ""} ${
               route.recommended ? "recommended" : ""
             }`}
             onClick={() => onSelectRoute(route.route_index)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectRoute(route.route_index);
+              }
+            }}
           >
             <div className="route-card-top">
               <div>
@@ -95,7 +113,34 @@ export function RouteList({ routes, selectedRouteIndex, onSelectRoute }: RouteLi
                 Avg Risk: {summary.avg_risk.toFixed(2)}/5
               </span>
             </div>
-          </button>
+
+            {isSelected && (
+              <div className="route-card-actions">
+                <button
+                  type="button"
+                  className={`start-nav-btn ${isDrivingThis ? "stop" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isDrivingThis) {
+                      onStopNavigation();
+                    } else {
+                      onStartNavigation(route.route_index);
+                    }
+                  }}
+                >
+                  {isDrivingThis ? (
+                    <>
+                      <Square size={13} /> Stop Navigation
+                    </>
+                  ) : (
+                    <>
+                      <Navigation size={13} /> Start
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
         );
       })}
     </div>

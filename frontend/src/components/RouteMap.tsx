@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { Box, Crosshair, Layers, LocateFixed, Pause, Play } from "lucide-react";
+import { Box, Crosshair, Layers, LocateFixed, Navigation, Pause, Play, Square } from "lucide-react";
 import type { AnalyzeRoutesResponse, Checkpoint, HeatmapMetric } from "../types";
-import { RISK_BG_COLORS, RISK_COLORS, RISK_TEXT_COLORS, formatEta } from "../utils/formatting";
+import { RISK_BG_COLORS, RISK_COLORS, RISK_TEXT_COLORS, formatDuration, formatEta } from "../utils/formatting";
 
 interface RouteMapProps {
   data: AnalyzeRoutesResponse | null;
   selectedRouteIndex: number;
+  navigating: boolean;
   onSelectRoute: (idx: number) => void;
+  onStartNavigation: () => void;
+  onStopNavigation: () => void;
 }
 
 interface DriverPosition {
@@ -130,7 +133,14 @@ function makeAccuracyPolygon(lat: number, lon: number, radiusMeters: number): Ge
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
-export function RouteMap({ data, selectedRouteIndex, onSelectRoute }: RouteMapProps) {
+export function RouteMap({
+  data,
+  selectedRouteIndex,
+  navigating,
+  onSelectRoute,
+  onStartNavigation,
+  onStopNavigation,
+}: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
@@ -158,6 +168,31 @@ export function RouteMap({ data, selectedRouteIndex, onSelectRoute }: RouteMapPr
     if (!data?.heatmap.frames.length) return null;
     return data.heatmap.frames[Math.min(hourOffset, data.heatmap.frames.length - 1)];
   }, [data, hourOffset]);
+
+  const selectedRoute = useMemo(() => {
+    if (!data) return null;
+    return data.routes.find((r) => r.route_index === selectedRouteIndex) ?? data.routes[0] ?? null;
+  }, [data, selectedRouteIndex]);
+
+  // Enter/exit live 3D navigation when Start / Stop is toggled
+  useEffect(() => {
+    if (navigating) {
+      setTrackingDriver(true);
+      setFollowDriver(true);
+      setIs3D(true);
+      const map = mapRef.current;
+      if (map && data && !driverPos) {
+        map.easeTo({
+          center: [data.origin.lon, data.origin.lat],
+          zoom: Math.max(map.getZoom(), 15),
+          pitch: 60,
+          duration: 700,
+        });
+      }
+    } else {
+      setFollowDriver(false);
+    }
+  }, [navigating]);
 
   // Initialize MapLibre GL JS with 3D buildings and overlay layers
   useEffect(() => {
@@ -603,6 +638,7 @@ export function RouteMap({ data, selectedRouteIndex, onSelectRoute }: RouteMapPr
         setGeoError(err.message || "Unable to read driver GPS location.");
         setTrackingDriver(false);
         setFollowDriver(false);
+        onStopNavigation();
       },
       { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 },
     );
@@ -694,6 +730,17 @@ export function RouteMap({ data, selectedRouteIndex, onSelectRoute }: RouteMapPr
           <Box size={14} /> {is3D ? "3D" : "2D"}
         </button>
 
+        {selectedRoute && !navigating && (
+          <button
+            type="button"
+            className="map-tool-btn map-start-btn"
+            onClick={onStartNavigation}
+            title={`Start 3D navigation on ${selectedRoute.label}`}
+          >
+            <Navigation size={14} /> Start
+          </button>
+        )}
+
         <button
           type="button"
           className={`map-tool-btn ${trackingDriver ? "active" : ""}`}
@@ -710,6 +757,45 @@ export function RouteMap({ data, selectedRouteIndex, onSelectRoute }: RouteMapPr
           {!trackingDriver ? "My Location" : !followDriver ? "Recenter" : "Following"}
         </button>
       </div>
+
+      {navigating && selectedRoute && (
+        <div className="nav-hud-bar">
+          <div className="nav-hud-info">
+            <span className="nav-hud-dot" />
+            <div>
+              <strong>
+                {selectedRoute.label} · {selectedRoute.via_summary}
+              </strong>
+              <span className="nav-hud-meta">
+                {selectedRoute.distance_miles.toFixed(1)} mi ·{" "}
+                {formatDuration(selectedRoute.duration_minutes)} · ETA{" "}
+                {formatEta(selectedRoute.eta)}
+              </span>
+            </div>
+          </div>
+          <div className="nav-hud-actions">
+            {!followDriver && (
+              <button
+                type="button"
+                className="nav-hud-recenter"
+                onClick={() => setFollowDriver(true)}
+              >
+                <Crosshair size={13} /> Recenter
+              </button>
+            )}
+            <button
+              type="button"
+              className="nav-hud-stop"
+              onClick={() => {
+                onStopNavigation();
+                setTrackingDriver(false);
+              }}
+            >
+              <Square size={12} /> Stop
+            </button>
+          </div>
+        </div>
+      )}
 
       {geoError && (
         <div className="geo-error-pill" role="status">

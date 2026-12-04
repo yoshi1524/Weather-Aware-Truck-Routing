@@ -27,6 +27,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<AnalyzeRoutesResponse | null>(null);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const [navigating, setNavigating] = useState(false);
 
   async function runAnalysis(overrideInterval?: IntervalMiles) {
     if (!originText.trim() || !destText.trim()) {
@@ -52,6 +53,7 @@ export function App() {
       setOriginText(result.origin.label);
       setDestText(result.destination.label);
       setSelectedRouteIndex(result.recommended_route_index);
+      setNavigating(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to analyze routes.");
     } finally {
@@ -120,7 +122,18 @@ export function App() {
           <RouteList
             routes={data.routes}
             selectedRouteIndex={selectedRouteIndex}
-            onSelectRoute={setSelectedRouteIndex}
+            navigating={navigating}
+            onSelectRoute={(idx) => {
+              setSelectedRouteIndex(idx);
+              if (navigating && idx !== selectedRouteIndex) {
+                setNavigating(false);
+              }
+            }}
+            onStartNavigation={(idx) => {
+              setSelectedRouteIndex(idx);
+              setNavigating(true);
+            }}
+            onStopNavigation={() => setNavigating(false)}
           />
         ) : (
           <div className="empty-state">
@@ -134,7 +147,10 @@ export function App() {
         <RouteMap
           data={data}
           selectedRouteIndex={selectedRouteIndex}
+          navigating={navigating}
           onSelectRoute={setSelectedRouteIndex}
+          onStartNavigation={() => setNavigating(true)}
+          onStopNavigation={() => setNavigating(false)}
         />
       </main>
     </div>
